@@ -62,6 +62,9 @@ class Config:
     LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0"))
     CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "1000"))
     RETRIEVER_K = int(os.getenv("RETRIEVER_K", "10"))
+
+    # Data directory — set DATA_DIR=/app/data in Railway environment variables
+    DATA_DIR = os.getenv("DATA_DIR", "data")
     
     # Scraping schedule (cron format: minute hour day month day_of_week)
     SCRAPE_SCHEDULE = {
@@ -105,42 +108,45 @@ def initialize_bot():
     logger.info("=" * 80)
     logger.info("Starting bot initialization...")
     start_time = time.time()
+
+    DATA_DIR = Config.DATA_DIR
     
     try:
         # Create data directory if it doesn't exist
-        os.makedirs("data", exist_ok=True)
+        os.makedirs(DATA_DIR, exist_ok=True)
 
         # Step 1: Scrape data
+# Step 1: Scrape data
         logger.info("Step 1/5: Scraping facilities data...")
-        scrape_facilities("data/all_facilities.csv")
+        scrape_facilities(f"{DATA_DIR}/all_facilities.csv")
         logger.info("✓ Facilities data scraped")
-        
+
         logger.info("Step 2/5: Scraping faculty data...")
-        scrape_faculty("data/faculty_data.csv")
+        scrape_faculty(f"{DATA_DIR}/faculty_data.csv")
         logger.info("✓ Faculty data scraped")
-        
+
         logger.info("Step 3/5: Scraping general college information...")
-        scrape_scrap("data/scraped_results.csv")
+        scrape_scrap(f"{DATA_DIR}/scraped_results.csv")
         logger.info("✓ General information scraped")
         
         # Step 2: Load and process faculty data
         logger.info("Step 4/5: Processing faculty data...")
-        faculty = pd.read_csv("data/faculty_data.csv")
+        faculty = pd.read_csv(f"{DATA_DIR}/faculty_data.csv")
         faculty_str = faculty.to_string()
         logger.info(f"✓ Loaded {len(faculty)} faculty records")
         
         # Step 3: Combine and process all data
         logger.info("Step 5/5: Setting up RAG system...")
-        df1 = pd.read_csv("data/all_facilities.csv")
-        df2 = pd.read_csv("data/scraped_results.csv")
+        df1 = pd.read_csv(f"{DATA_DIR}/all_facilities.csv")
+        df2 = pd.read_csv(f"{DATA_DIR}/scraped_results.csv")
         
         # Combine CSVs
         combined_csv = pd.concat([df1, df2], ignore_index=True)
-        combined_csv.to_csv("data/combined.csv", index=False)
+        combined_csv.to_csv(f"{DATA_DIR}/combined.csv", index=False)
         logger.info(f"✓ Combined {len(df1)} facilities + {len(df2)} pages = {len(combined_csv)} total records")
         
         # Convert to text for RAG
-        data = pd.read_csv("data/combined.csv")
+        data = pd.read_csv(f"{DATA_DIR}/combined.csv")
         text_data = " ".join(data.astype(str).stack().tolist())
         
         # Split text into chunks
@@ -153,12 +159,13 @@ def initialize_bot():
         embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
         # Clear old database before creating a new one to prevent duplicate documents
-        if os.path.exists("data/chroma_db"):
+        chroma_path = f"{DATA_DIR}/chroma_db"
+        if os.path.exists(chroma_path):
             logger.info("Clearing old vector database...")
-            shutil.rmtree("data/chroma_db")
+            shutil.rmtree(chroma_path)
 
         logger.info("Creating embeddings (this may take a minute) and saving to disk...")
-        vectorstore = Chroma.from_documents(documents=docs, embedding=embeddings, persist_directory="data/chroma_db")
+        vectorstore = Chroma.from_documents(documents=docs, embedding=embeddings, persist_directory=chroma_path)
 
         retriever = vectorstore.as_retriever(
             search_type="similarity",
@@ -176,7 +183,7 @@ def initialize_bot():
         
         # Create the system prompt
         system_prompt = create_system_prompt(faculty_str)
-        
+
         prompt = ChatPromptTemplate.from_messages([
             ("system", system_prompt),
             ("human", "{input}"),
@@ -320,6 +327,7 @@ scheduler.add_job(
     minute=Config.SCRAPE_SCHEDULE['minute'],
     second=1,
     id='refresh_data'
+    misfire_grace_time=3600 # if server was briefly down, retry within 1 hour
 )
 scheduler.start()
 logger.info(f"Scheduled data refresh: Day {Config.SCRAPE_SCHEDULE['day']} at {Config.SCRAPE_SCHEDULE['hour']:02d}:{Config.SCRAPE_SCHEDULE['minute']:02d}")
