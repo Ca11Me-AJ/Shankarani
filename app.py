@@ -326,7 +326,7 @@ scheduler.add_job(
     hour=Config.SCRAPE_SCHEDULE['hour'],
     minute=Config.SCRAPE_SCHEDULE['minute'],
     second=1,
-    id='refresh_data'
+    id='refresh_data',
     misfire_grace_time=3600 # if server was briefly down, retry within 1 hour
 )
 scheduler.start()
